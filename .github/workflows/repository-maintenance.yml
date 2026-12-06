@@ -390,51 +390,126 @@ jobs:
       # 11. Obtain source lists
       - name: 获取数据源
         if: ${{ steps.gate.outputs.run_maintenance == 'true' }}
+        shell: bash
         run: |
           set -euo pipefail
 
+          download() {
+            local url="$1"
+            local output="$2"
+            local cache_bust headers request_url
+
+            cache_bust="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-$(date +%s%N)"
+            headers="$(mktemp)"
+
+            # Add a unique query parameter per request to reduce the chance of
+            # receiving a stale intermediary-cache response.
+            if [[ "$url" == *\?* ]]; then
+              request_url="${url}&_=${cache_bust}"
+            else
+              request_url="${url}?_=${cache_bust}"
+            fi
+
+            echo "================================"
+            echo "下载：$output"
+            echo "来源：$url"
+
+            if ! curl \
+              --fail \
+              --location \
+              --silent \
+              --show-error \
+              --retry 3 \
+              --retry-all-errors \
+              --retry-delay 2 \
+              -H "Cache-Control: no-cache, no-store, max-age=0" \
+              -H "Pragma: no-cache" \
+              --dump-header "$headers" \
+              --output "$output" \
+              --write-out $'HTTP 状态码：%{http_code}\n下载大小：%{size_download} bytes\n最终地址：%{url_effective}\n' \
+              "$request_url"; then
+              rm -f "$headers"
+              echo "::error::下载失败：$output"
+              return 1
+            fi
+
+            if [ ! -s "$output" ]; then
+              rm -f "$headers"
+              echo "::error::下载文件为空：$output"
+              return 1
+            fi
+
+            # Report the final response's validators when the server provides them.
+            awk '
+              tolower($1) == "etag:" { etag=$0 }
+              tolower($1) == "last-modified:" { modified=$0 }
+              END {
+                if (etag != "") print etag
+                if (modified != "") print modified
+              }
+            ' "$headers"
+
+            echo "文件大小：$(wc -c < "$output" | tr -d ' ') bytes"
+            echo "文件 SHA256：$(sha256sum "$output" | awk '{print $1}')"
+            echo "下载完成：$output"
+            rm -f "$headers"
+          }
+
           # 中国 IP
-          curl -fLR -o dist/ChinaIPv4-1.txt \
-            "https://raw.githubusercontent.com/17mon/china_ip_list/master/china_ip_list.txt"
+          download \
+            "https://raw.githubusercontent.com/17mon/china_ip_list/master/china_ip_list.txt" \
+            "dist/ChinaIPv4-1.txt"
 
-          curl -fLR -o dist/ChinaIPv4-2.txt \
-            "https://raw.githubusercontent.com/gaoyifan/china-operator-ip/ip-lists/china.txt"
+          download \
+            "https://raw.githubusercontent.com/gaoyifan/china-operator-ip/ip-lists/china.txt" \
+            "dist/ChinaIPv4-2.txt"
 
-          curl -fLR -o dist/ChinaIPv6.txt \
-            "https://raw.githubusercontent.com/gaoyifan/china-operator-ip/ip-lists/china6.txt"
+          download \
+            "https://raw.githubusercontent.com/gaoyifan/china-operator-ip/ip-lists/china6.txt" \
+            "dist/ChinaIPv6.txt"
 
-          curl -fLR -o dist/exclude-domestic-ip.conf \
-            "https://raw.githubusercontent.com/RodmanWang/ChinaIP-and-GFW/main/patch/exclude-domestic-ip.txt"
+          download \
+            "https://raw.githubusercontent.com/RodmanWang/ChinaIP-and-GFW/main/patch/exclude-domestic-ip.txt" \
+            "dist/exclude-domestic-ip.conf"
 
           # Bogus-Nxdomain
-          curl -fLR -o dist2/bogus-nxdomain1.txt \
-            "https://raw.githubusercontent.com/felixonmars/dnsmasq-china-list/master/bogus-nxdomain.china.conf"
+          download \
+            "https://raw.githubusercontent.com/felixonmars/dnsmasq-china-list/master/bogus-nxdomain.china.conf" \
+            "dist2/bogus-nxdomain1.txt"
 
-          curl -fLR -o dist2/bogus-nxdomain2.conf \
-            "https://raw.githubusercontent.com/RodmanWang/ChinaIP-and-GFW/main/patch/bogus-nxdomain-added.txt"
+          download \
+            "https://raw.githubusercontent.com/RodmanWang/ChinaIP-and-GFW/main/patch/bogus-nxdomain-added.txt" \
+            "dist2/bogus-nxdomain2.conf"
 
-          curl -fLR -o dist2/bogus-nxdomain3.txt \
-            "https://urlhaus-filter.pages.dev/urlhaus-filter-ag-online.txt"
+          download \
+            "https://urlhaus-filter.pages.dev/urlhaus-filter-ag-online.txt" \
+            "dist2/bogus-nxdomain3.txt"
 
           # 国内域名
-          curl -fLR -o dist3/domains.china.txt \
-            "https://raw.githubusercontent.com/felixonmars/dnsmasq-china-list/master/accelerated-domains.china.conf"
+          download \
+            "https://raw.githubusercontent.com/felixonmars/dnsmasq-china-list/master/accelerated-domains.china.conf" \
+            "dist3/domains.china.txt"
 
-          curl -fLR -o dist3/domestic-added.conf \
-            "https://raw.githubusercontent.com/RodmanWang/ChinaIP-and-GFW/main/patch/domestic-added.txt"
+          download \
+            "https://raw.githubusercontent.com/RodmanWang/ChinaIP-and-GFW/main/patch/domestic-added.txt" \
+            "dist3/domestic-added.conf"
 
-          curl -fLR -o dist3/exclude-domestic.txt \
-            "https://raw.githubusercontent.com/RodmanWang/ChinaIP-and-GFW/main/patch/exclude-domestic.txt"
+          download \
+            "https://raw.githubusercontent.com/RodmanWang/ChinaIP-and-GFW/main/patch/exclude-domestic.txt" \
+            "dist3/exclude-domestic.txt"
 
           # GFW
-          curl -fLR -o dist4/gfw2.txt \
-            "https://raw.githubusercontent.com/Loyalsoldier/v2ray-rules-dat/release/gfw.txt"
+          download \
+            "https://raw.githubusercontent.com/Loyalsoldier/v2ray-rules-dat/release/gfw.txt" \
+            "dist4/gfw2.txt"
 
-          curl -fLR -o dist4/gfw3.txt \
-            "https://raw.githubusercontent.com/RodmanWang/ChinaIP-and-GFW/main/patch/gfw-added.txt"
+          download \
+            "https://raw.githubusercontent.com/RodmanWang/ChinaIP-and-GFW/main/patch/gfw-added.txt" \
+            "dist4/gfw3.txt"
 
-          curl -fLR -o dist4/exclude-gfw.conf \
-            "https://raw.githubusercontent.com/RodmanWang/ChinaIP-and-GFW/main/patch/exclude-gfw.txt"
+          download \
+            "https://raw.githubusercontent.com/RodmanWang/ChinaIP-and-GFW/main/patch/exclude-gfw.txt" \
+            "dist4/exclude-gfw.conf"
 
       # 12. Merge China IP lists
       - name: 合并中国 IP 列表
