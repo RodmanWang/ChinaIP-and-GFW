@@ -441,9 +441,8 @@ jobs:
 
             # Report the final response's validators when the server provides them.
             awk '
-              BEGIN { IGNORECASE=1 }
-              /^ETag:/ { etag=$0 }
-              /^Last-Modified:/ { modified=$0 }
+              tolower($1) == "etag:" { etag=$0 }
+              tolower($1) == "last-modified:" { modified=$0 }
               END {
                 if (etag != "") print etag
                 if (modified != "") print modified
