@@ -21,7 +21,7 @@ on:
         type: number
 
   schedule:
-    - cron: "30 11,23 * * *"
+    - cron: "30 11 * * *"
   push:
     branches:
       - main
